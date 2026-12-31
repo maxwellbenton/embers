@@ -1,105 +1,36 @@
-// Barter UI for trading with NPCs
+import { useState } from 'react';
+import { price, TRADEABLE, type Tradeable } from '../game/barter';
+import { useGame } from '../game/store';
+import type { NpcCard } from '../game/types';
 
-import React, { useState } from 'react';
-import { useGameStore } from '../game/store';
-import { calculatePrice } from '../game/barter';
-import type { Resource } from '../game/types';
-
-export const BarterPanel: React.FC = () => {
-  const { ui, npcs, resources, addResource } = useGameStore();
-  const { dialogueNpcId } = ui;
-  
-  const [selectedResource, setSelectedResource] = useState<Resource>('food');
-  const [quantity, setQuantity] = useState(1);
-  const [isBuying, setIsBuying] = useState(true);
-  
-  const npc = npcs.find((n) => n.id === dialogueNpcId);
-  
-  if (!npc || !npc.flags.trader) return null;
-  
-  const resourceTypes: Resource[] = ['food', 'water', 'meds', 'scrap', 'parts', 'fuel', 'ammo'];
-  
-  const price = calculatePrice(selectedResource, npc.disposition);
-  const totalCost = price * quantity;
-  
-  const canAfford = isBuying ? resources.scrap >= totalCost : true;
-  
-  const handleTrade = () => {
-    if (isBuying) {
-      if (resources.scrap >= totalCost) {
-        addResource('scrap', -totalCost);
-        addResource(selectedResource, quantity);
-      }
-    } else {
-      if (resources[selectedResource] >= quantity) {
-        addResource(selectedResource, -quantity);
-        addResource('scrap', totalCost);
-      }
-    }
-  };
-  
+export function BarterPanel({ npc }: { npc: NpcCard }) {
+  const { resources, trade, setTrading } = useGame();
+  const [amount, setAmount] = useState(1);
   return (
-    <div className="barter-panel">
-      <h3>Trade with {npc.name}</h3>
-      
-      <div className="barter-mode">
-        <button
-          className={isBuying ? 'active' : ''}
-          onClick={() => setIsBuying(true)}
-        >
-          Buy
-        </button>
-        <button
-          className={!isBuying ? 'active' : ''}
-          onClick={() => setIsBuying(false)}
-        >
-          Sell
-        </button>
-      </div>
-      
-      <div className="barter-selection">
-        <label>Resource:</label>
-        <select
-          value={selectedResource}
-          onChange={(e) => setSelectedResource(e.target.value as Resource)}
-        >
-          {resourceTypes.map((res) => (
-            <option key={res} value={res}>
-              {res}
-            </option>
-          ))}
-        </select>
-      </div>
-      
-      <div className="barter-quantity">
-        <label>Quantity:</label>
-        <input
-          type="number"
-          min="1"
-          max="99"
-          value={quantity}
-          onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value) || 1))}
-        />
-      </div>
-      
-      <div className="barter-price">
-        <p>
-          {isBuying ? 'Cost' : 'Sell for'}: {totalCost} scrap
-        </p>
-        <p className="barter-inventory">
-          You have: {resources[selectedResource]} {selectedResource}, {resources.scrap} scrap
-        </p>
-      </div>
-      
-      <div className="barter-actions">
-        <button
-          className="trade-button"
-          onClick={handleTrade}
-          disabled={!canAfford}
-        >
-          {isBuying ? 'Buy' : 'Sell'}
-        </button>
-      </div>
+    <div className="barter">
+      <p>
+        You have {resources.scrap} scrap.{' '}
+        <label>
+          Amount{' '}
+          <select value={amount} onChange={(e) => setAmount(Number(e.target.value))}>
+            {[1, 3, 5, 10].map((n) => <option key={n}>{n}</option>)}
+          </select>
+        </label>
+      </p>
+      <ul className="rows">
+        {TRADEABLE.map((r: Tradeable) => {
+          const buy = price(npc, r, amount, 'buy');
+          const sell = price(npc, r, amount, 'sell');
+          return (
+            <li key={r}>
+              <span>{r} <small className="quiet">have {resources[r]}</small></span>
+              <button onClick={() => trade(r, amount, 'buy')} disabled={resources.scrap < buy}>Buy, {buy}</button>
+              <button onClick={() => trade(r, amount, 'sell')} disabled={resources[r] < amount || sell < 1}>Sell, {sell}</button>
+            </li>
+          );
+        })}
+      </ul>
+      <button onClick={() => setTrading(false)}>Done trading</button>
     </div>
   );
-};
+}

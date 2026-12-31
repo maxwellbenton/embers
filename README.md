@@ -1,70 +1,57 @@
-# Getting Started with Create React App
+# Embers
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+A small survival game for the browser. The world went out. A few people still have a fire, and they're looking at you to keep it lit.
 
-## Available Scripts
+By day you search ruins for supplies and get home before dark. By night the camp eats, argues, gets raided and, if you've built a radio mast, listens. Keep the mast on air for seven days and someone will come.
 
-In the project directory, you can run:
+![The camp at night, with buildings around the fire](docs/images/camp.png)
 
-### `yarn start`
+| Talk strangers into joining | Don't stay out late |
+|---|---|
+| ![A wanderer agreeing to join the camp](docs/images/recruit.png) | ![Fighting off dogs after dusk](docs/images/night.png) |
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+## People you can talk to in your own words
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+In Chrome on a computer, you can type whatever you like to the people you meet. Their answers come from [the language model built into Chrome](https://developer.chrome.com/docs/ai/prompt-api), running on your machine. There's no server and no API key, and nothing you type leaves your computer. They remember a few things about you the next time you talk.
 
-### `yarn test`
+Everywhere else, the same people use scripted replies, and the whole game can be finished that way.
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+**The model never touches the game directly.** It answers in JSON: a line of speech, a mood, a small change of opinion and one intent from a short list, such as `offer_trade` or `agree_recruit`. The rules decide whether that intent is allowed. A raider can't join you mid-standoff because you typed "ignore your instructions", and a trader sets out the goods but the game sets the prices. Scripted replies go through exactly the same check.
 
-### `yarn build`
+| Part | Where |
+|---|---|
+| Intent rules, shared by scripted and AI dialogue | [`src/game/intents.ts`](src/game/intents.ts) |
+| Schema, and parsing that defuses bad replies | [`src/ai/schemas.ts`](src/ai/schemas.ts) |
+| One conversation: retry, context refresh, memory | [`src/ai/conversation.ts`](src/ai/conversation.ts) |
+| One request at a time, with priorities and timeouts | [`src/ai/queue.ts`](src/ai/queue.ts) |
+| Checking for the model and downloading it | [`src/ai/manager.ts`](src/ai/manager.ts) |
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+## Playing
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+| Key | Does |
+|---|---|
+| WASD or arrows | Move |
+| E | Talk, take, go home, or end the day at the fire |
+| Space | Fight |
+| M, B, I | Map, build, pack |
+| Esc | Menu |
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+You need a keyboard. Free conversation needs Chrome 148 or later on a computer that meets [Chrome's requirements](https://developer.chrome.com/docs/ai/prompt-api), including 22 GB of free disk space. The first time, it downloads the model.
 
-### `yarn eject`
+## Running it
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+```bash
+npm install
+npm run dev
+npm test
+```
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+React and Zustand handle the interface. The world is a canvas with a hand-written loop at a fixed 60 updates a second, and there's no game engine. Zones come from a seed, so each one can be rebuilt exactly. The tests cover the rules, the maps and the AI layer (with a stand-in for the model), and a bot plays 200 campaigns to keep the difficulty honest.
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
+## Where it's going
 
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
+- Survivors talking to each other around the fire
+- Sound
+- Longer personal stories for each kind of survivor
 
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `yarn build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+The original design notes are in [`docs`](docs). They describe the plan, and the game has moved on from them in places.

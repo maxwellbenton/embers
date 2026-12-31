@@ -1,787 +1,459 @@
 import { create } from 'zustand';
-import { PlayerState, ResourceState, CampState, MapData, Entity, Zone, Biome, InventoryItem, Structure, StructureType, NpcCard, NpcIntent, Archetype } from './types';
-import { generateBaseMap, generateZoneMap, findWalkablePosition } from '../world/mapgen';
-import { calculateWeight, MAX_CARRY_WEIGHT } from './inventory';
-import { STRUCTURE_DEFS, canPlaceStructure, calculateStructureEffects } from './build';
-import { tickDay, DayResult, isGameLost } from './day';
-import { getRandomEvent, GameEvent } from '../data/events';
-import { generateName } from '../data/names';
-import { generateTraits } from '../data/traits';
+import { Conversation } from '../ai/conversation';
+import { useAi } from '../ai/manager';
+import { aiQueue } from '../ai/queue';
+import { greeting, replies, type Reply } from '../ai/scripted';
 import { ARCHETYPE_DEFS } from '../data/archetypes';
+import { campWorld, nearest, zoneWorld, type World } from '../world/world';
+import { fuelCost, START_ZONES } from '../world/zones';
+import { price, type Tradeable } from './barter';
+import { capacity, count, findSpot, has, STRUCTURE_DEFS } from './build';
+import { DAYS_ON_AIR_TO_WIN, endDay, type DayReport } from './day';
+import { resolveTurn, type TalkContext } from './intents';
+import { clampDisposition, createNpc, rememberFacts } from './npcs';
+import { addTo, roomFor } from './pack';
+import type { Archetype, Camp, NpcCard, NpcTurn, Pack, Resource, Resources, StructureType, Zone } from './types';
 
-interface MetaState {
-  aiEnabled: boolean;
-  debugMode: boolean;
-  paused: boolean;
+const SAVE_KEY = 'embers.save.v1';
+
+export type Phase = 'title' | 'camp' | 'run' | 'lost' | 'won';
+export type Panel = null | 'zones' | 'build' | 'pack' | 'talk' | 'report' | 'settings';
+
+export interface Line {
+  who: 'you' | 'them' | 'note';
+  text: string;
 }
 
-interface RunState {
-  inRun: boolean;
-  currentZoneId: string | null;
-  duskMeter: number;
-  inventory: InventoryItem[];
+interface Talk {
+  npcId: string;
+  lines: Line[];
+  thinking: boolean;
+  shift: number;
+  used: Set<string>;
+  trading: boolean;
+  over: boolean;
+  gave: boolean;
 }
 
-interface UIState {
-  showInventory: boolean;
-  showBuildMenu: boolean;
-  showDialogue: boolean;
-  showZoneMap: boolean;
-  showDayReport: boolean;
-  dialogueNpcId: string | null;
-}
-
-interface GameState {
-  // Meta
-  meta: MetaState;
-  setAiEnabled: (enabled: boolean) => void;
-  setDebugMode: (enabled: boolean) => void;
-  setPaused: (paused: boolean) => void;
-
-  // Player
-  player: PlayerState;
-  movePlayer: (dx: number, dy: number) => void;
-  damagePlayer: (amount: number) => void;
-
-  // Resources
-  resources: ResourceState;
-  addResource: (type: keyof ResourceState, amount: number) => void;
-
-  // Camp
-  camp: CampState;
-  dayResult: DayResult | null;
-  gameOver: boolean;
-  advanceDay: () => void;
-  buildStructure: (type: StructureType) => void;
-
-  // Zones
-  zones: Zone[];
-  discoverZone: (zoneId: string) => void;
-
-  // NPCs
+interface Saved {
+  camp: Camp;
+  resources: Resources;
   npcs: NpcCard[];
-  spawnNpc: (archetype: Archetype, location: "camp" | { zoneId: string }) => string;
-  updateNpcDisposition: (npcId: string, delta: -1 | 0 | 1) => void;
-  addNpcFact: (npcId: string, fact: string) => void;
-  recruitNpc: (npcId: string) => boolean;
-  removeNpc: (npcId: string) => void;
-  executeIntent: (npcId: string, intent: NpcIntent) => void;
-
-  // World
-  map: MapData;
-  entities: Entity[];
-
-  // Run
-  run: RunState;
-  startRun: (zoneId: string) => void;
-  endRun: (died?: boolean) => void;
-  tickDusk: (amount: number) => void;
-  collectLoot: (lootId: string) => void;
-
-  // UI
-  ui: UIState;
-  toggleInventory: () => void;
-  toggleBuildMenu: () => void;
-  closeDayReport: () => void;
-
-  // Save/Load
-  saveGame: () => void;
-  loadGame: () => boolean;
-  toggleZoneMap: () => void;
-  openDialogue: (npcId: string) => void;
-  closeDialogue: () => void;
-
-  // Init
-  initGame: () => void;
+  zones: Zone[];
+  hp: number;
+  wentOut: boolean;
 }
 
-// Initial zones (5 zones, only first is discovered)
-const INITIAL_ZONES: Zone[] = [
-  { id: 'mall_1', name: 'Flooded Mall', biome: 'mall', x: -2, y: 3, distance: 5, discovered: true, seed: 12345 },
-  { id: 'motor_1', name: 'Motor Pool', biome: 'motor', x: 4, y: -1, distance: 8, discovered: false, seed: 23456 },
-  { id: 'grain_1', name: 'Grain Elevator', biome: 'grain', x: -3, y: -4, distance: 6, discovered: false, seed: 34567 },
-  { id: 'clinic_1', name: 'Clinic Ruins', biome: 'clinic', x: 1, y: 5, distance: 10, discovered: false, seed: 45678 },
-  { id: 'rail_1', name: 'Rail Yard', biome: 'rail', x: 6, y: 2, distance: 12, discovered: false, seed: 56789 },
-];
+export interface GameState extends Saved {
+  phase: Phase;
+  panel: Panel;
+  pack: Pack;
+  dusk: number;
+  prompt: string;
+  toast: { id: number; text: string } | null;
+  report: DayReport | null;
+  talk: Talk | null;
 
-export const useGameStore = create<GameState>((set, get) => ({
-  // Initial meta state
-  meta: {
-    aiEnabled: false,
-    debugMode: false,
-    paused: false,
-  },
+  newGame: () => void;
+  continueGame: () => boolean;
+  quitToTitle: () => void;
+  openPanel: (panel: Panel) => void;
+  say: (text: string) => void;
+  interact: () => void;
 
-  setAiEnabled: (enabled) => set((state) => ({ 
-    meta: { ...state.meta, aiEnabled: enabled } 
-  })),
+  startRun: (zoneId: string) => void;
+  finishRun: (how: 'home' | 'carried') => void;
+  hurt: (amount: number) => void;
+  useAmmo: (amount: number) => void;
+  drop: (resource: Resource) => void;
 
-  setDebugMode: (enabled) => set((state) => ({ 
-    meta: { ...state.meta, debugMode: enabled } 
-  })),
+  build: (type: StructureType) => void;
+  sleep: () => void;
+  closeReport: () => void;
 
-  setPaused: (paused) => set((state) => ({ 
-    meta: { ...state.meta, paused: paused } 
-  })),
+  openTalk: (npcId: string) => void;
+  choose: (reply: Reply) => void;
+  speak: (text: string) => Promise<void>;
+  give: () => void;
+  deliver: () => void;
+  trade: (resource: Tradeable, amount: number, mode: 'buy' | 'sell') => void;
+  setTrading: (trading: boolean) => void;
+  closeTalk: () => void;
+}
 
-  // Initial player state
-  player: {
-    x: 12,
-    y: 8,
+/** The moving parts live here, outside React. */
+export const sim: { world: World } = { world: campWorld([]) };
+
+let conversation: Conversation | null = null;
+
+const freshGame = (): Saved => {
+  const zones = START_ZONES;
+  return {
+    camp: { day: 1, morale: 55, hungryDays: 0, radioDays: 0, structures: [] },
+    resources: { food: 10, water: 10, meds: 3, scrap: 15, parts: 3, fuel: 8, ammo: 20 },
+    npcs: (['medic', 'mechanic', 'quartermaster'] as const).map((a) => createNpc(a, 'camp', zones)),
+    zones,
     hp: 100,
-    maxHp: 100,
-    speed: 4,
-    injured: false,
-  },
+    wentOut: false,
+  };
+};
 
-  movePlayer: (dx, dy) => set((state) => {
-    const newX = state.player.x + dx;
-    const newY = state.player.y + dy;
-    
-    // Check walkability
-    const map = state.map;
-    if (newX < 0 || newX >= map.width || newY < 0 || newY >= map.height) {
-      return state;
+export const home = (npcs: NpcCard[]) => npcs.filter((n) => n.location === 'camp');
+
+export function hasSave(): boolean {
+  try {
+    return localStorage.getItem(SAVE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export const useGame = create<GameState>((set, get) => {
+  const toast = (text: string) => set({ toast: { id: Date.now() + Math.random(), text } });
+
+  const save = () => {
+    const { camp, resources, npcs, zones, hp, wentOut } = get();
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ camp, resources, npcs: home(npcs), zones, hp, wentOut }));
+    } catch {
+      // Storage is blocked or full. The game still plays, it just won't be there next time.
     }
-    
-    const tile = map.tiles[Math.floor(newY) * map.width + Math.floor(newX)];
-    const walkable = ['floor', 'door', 'grass'].includes(tile);
-    
-    if (!walkable) {
-      return state;
+  };
+
+  const forget = () => {
+    try {
+      localStorage.removeItem(SAVE_KEY);
+    } catch {
+      // Nothing to clear.
     }
-    
-    return {
-      player: { ...state.player, x: newX, y: newY },
-    };
-  }),
+  };
 
-  damagePlayer: (amount) => set((state) => ({
-    player: {
-      ...state.player,
-      hp: Math.max(0, state.player.hp - amount),
-    },
-  })),
+  const enterCamp = (state: Partial<GameState>) => {
+    set({ phase: 'camp', panel: null, talk: null, pack: {}, prompt: '', ...state });
+    sim.world = campWorld(get().npcs);
+  };
 
-  // Initial resources
-  resources: {
-    food: 10,
-    water: 10,
-    meds: 5,
-    scrap: 20,
-    parts: 5,
-    fuel: 10,
-    ammo: 20,
-  },
+  const editNpc = (id: string, change: (npc: NpcCard) => NpcCard) =>
+    set((s) => ({ npcs: s.npcs.map((n) => (n.id === id ? change(n) : n)) }));
 
-  addResource: (type, amount) => set((state) => ({
-    resources: {
-      ...state.resources,
-      [type]: Math.max(0, state.resources[type] + amount),
-    },
-  })),
+  const editTalk = (change: Partial<Talk>) => set((s) => (s.talk ? { talk: { ...s.talk, ...change } } : s));
 
-  // Initial camp state
-  camp: {
-    population: 3,
-    maxPopulation: 4,
-    morale: 50,
-    day: 1,
-    structures: [],
-  },
+  const addLines = (...lines: Line[]) =>
+    set((s) => (s.talk ? { talk: { ...s.talk, lines: [...s.talk.lines, ...lines] } } : s));
 
-  dayResult: null,
-  gameOver: false,
+  const theOther = () => get().npcs.find((n) => n.id === get().talk?.npcId);
 
-  advanceDay: () => {
-    const state = get();
-    
-    // Don't advance if game is over
-    if (state.gameOver) return;
-    
-    // Run daily tick
-    const { camp: newCamp, resources: newResources, result } = tickDay(
-      state.camp,
-      state.resources
-    );
-    
-    // Apply random event
-    const event = getRandomEvent();
-    if (event) {
-      result.events.push(event.description);
-      
-      // Apply event effects
-      if (event.effects) {
-        if (event.effects.resources) {
-          for (const [key, value] of Object.entries(event.effects.resources)) {
-            newResources[key as keyof ResourceState] = Math.max(
-              0,
-              newResources[key as keyof ResourceState] + value
-            );
-          }
-        }
-        if (event.effects.morale) {
-          newCamp.morale = Math.max(0, Math.min(100, newCamp.morale + event.effects.morale));
-        }
-      }
-    }
-    
-    // Update max population from structures
-    const effects = calculateStructureEffects(newCamp.structures);
-    newCamp.maxPopulation = 4 + effects.capacity;
-    
-    // Check game over
-    const lost = isGameLost(newCamp);
-    
-    set({
-      camp: newCamp,
-      resources: newResources,
-      dayResult: result,
-      gameOver: lost,
-      ui: { ...state.ui, showDayReport: true },
-    });
-    
-    // Auto-save
-    get().saveGame();
-  },
+  const context = (): TalkContext => ({
+    shift: get().talk?.shift ?? 0,
+    hasRoom: home(get().npcs).length < capacity(get().camp.structures),
+  });
 
-  buildStructure: (type) => {
-    const state = get();
-    const def = STRUCTURE_DEFS[type];
-    
-    // Check resources
-    if (state.resources.parts < def.cost.parts || state.resources.scrap < def.cost.scrap) {
-      console.warn('Not enough resources to build!');
-      return;
-    }
-    
-    // Find a valid placement (simplified - just find first available spot)
-    let placed = false;
-    for (let y = 1; y < state.map.height - def.size.height - 1 && !placed; y++) {
-      for (let x = 1; x < state.map.width - def.size.width - 1 && !placed; x++) {
-        if (canPlaceStructure(state.map, state.camp.structures, type, x, y)) {
-          const structureId = `${type}_${Date.now()}`;
-          const newStructure: Structure = {
-            id: structureId,
-            type,
-            x,
-            y,
-            built: true,
-          };
-          
-          // Create entity for rendering
-          const structureEntity: Entity = {
-            id: structureId,
-            type: 'structure',
-            x,
-            y,
-            data: { structureType: type },
-          };
-          
-          set({
-            resources: {
-              ...state.resources,
-              parts: state.resources.parts - def.cost.parts,
-              scrap: state.resources.scrap - def.cost.scrap,
-            },
-            camp: {
-              ...state.camp,
-              structures: [...state.camp.structures, newStructure],
-            },
-            entities: [...state.entities, structureEntity],
-          });
-          
-          placed = true;
-        }
-      }
-    }
-    
-    if (!placed) {
-      console.warn('No valid placement found!');
-    }
-  },
+  /** Shows what a character said and carries out whatever the rules allow. */
+  const apply = (turn: NpcTurn) => {
+    const npc = theOther();
+    const talk = get().talk;
+    if (!npc || !talk) return;
+    const { say, intent, delta, note } = resolveTurn(npc, turn, context());
 
-  // Zones
-  zones: INITIAL_ZONES,
+    editNpc(npc.id, (n) => ({ ...n, disposition: clampDisposition(n.disposition + delta) }));
+    editTalk({ shift: talk.shift + delta });
+    addLines({ who: 'them', text: say });
+    if (delta) addLines({ who: 'note', text: delta > 0 ? `${npc.name} warms to you.` : `${npc.name} likes you less.` });
+    if (note) addLines({ who: 'note', text: note });
 
-  discoverZone: (zoneId) => set((state) => ({
-    zones: state.zones.map((z) =>
-      z.id === zoneId ? { ...z, discovered: true } : z
-    ),
-  })),
-
-  // NPCs
-  npcs: [],
-
-  spawnNpc: (archetype, location) => {
-    const state = get();
-    const seed = Date.now() + state.npcs.length;
-    
-    const name = generateName(seed);
-    const traits = generateTraits(seed);
-    const archDef = ARCHETYPE_DEFS[archetype];
-    
-    // Pick random want and secret from archetype
-    const want = archDef.commonWants[seed % archDef.commonWants.length];
-    const secret = archDef.commonSecrets[seed % archDef.commonSecrets.length];
-    
-    const npcId = `npc_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    
-    const newNpc: NpcCard = {
-      id: npcId,
-      name,
-      archetype,
-      traits: [traits[0], traits[1]],
-      want,
-      secret,
-      disposition: 0, // neutral
-      facts: [],
-      hints: [],
-      revealedHints: 0,
-      flags: {
-        trader: archetype === 'trader' || archetype === 'quartermaster',
-        recruitable: location !== 'camp',
-        canTurnHostile: archetype === 'raider' || archetype === 'wanderer',
-        inStandoff: false,
-      },
-      location,
-    };
-    
-    // Create entity for rendering
-    const entityPos = location === 'camp' 
-      ? findWalkablePosition(state.map)
-      : { x: Math.floor(Math.random() * 30) + 5, y: Math.floor(Math.random() * 30) + 5 };
-    
-    const npcEntity: Entity = {
-      id: npcId,
-      type: 'npc',
-      x: entityPos.x,
-      y: entityPos.y,
-      hp: 100,
-      maxHp: 100,
-      hostile: false,
-      npcCard: newNpc,
-    };
-    
-    set({
-      npcs: [...state.npcs, newNpc],
-      entities: [...state.entities, npcEntity],
-    });
-    
-    return npcId;
-  },
-
-  updateNpcDisposition: (npcId, delta) => set((state) => ({
-    npcs: state.npcs.map((npc) =>
-      npc.id === npcId
-        ? { ...npc, disposition: Math.max(-5, Math.min(5, npc.disposition + delta)) }
-        : npc
-    ),
-  })),
-
-  addNpcFact: (npcId, fact) => set((state) => ({
-    npcs: state.npcs.map((npc) => {
-      if (npc.id !== npcId) return npc;
-      
-      const newFacts = [...npc.facts, fact];
-      // Keep only last 6 facts (FIFO)
-      if (newFacts.length > 6) {
-        newFacts.shift();
-      }
-      
-      return { ...npc, facts: newFacts };
-    }),
-  })),
-
-  recruitNpc: (npcId) => {
-    const state = get();
-    const npc = state.npcs.find((n) => n.id === npcId);
-    
-    if (!npc || !npc.flags.recruitable) return false;
-    if (npc.disposition < 3) return false;
-    if (state.camp.population >= state.camp.capacity) return false;
-    
-    // Move NPC to camp
-    set((prevState) => ({
-      npcs: prevState.npcs.map((n) =>
-        n.id === npcId
-          ? { ...n, location: 'camp', flags: { ...n.flags, recruitable: false } }
-          : n
-      ),
-      camp: {
-        ...prevState.camp,
-        population: prevState.camp.population + 1,
-      },
-    }));
-    
-    return true;
-  },
-
-  removeNpc: (npcId) => set((state) => ({
-    npcs: state.npcs.filter((n) => n.id !== npcId),
-    entities: state.entities.filter((e) => e.id !== npcId),
-  })),
-
-  executeIntent: (npcId, intent) => {
-    const state = get();
-    const npc = state.npcs.find((n) => n.id === npcId);
-    if (!npc) return;
-    
     switch (intent) {
       case 'offer_trade':
-        // Open barter panel (set in UI state)
+        editTalk({ trading: true });
         break;
-        
-      case 'reveal_hint':
-        if (npc.hints.length > npc.revealedHints && npc.disposition >= 0) {
-          set((s) => ({
-            npcs: s.npcs.map((n) =>
-              n.id === npcId ? { ...n, revealedHints: n.revealedHints + 1 } : n
-            ),
-          }));
-        }
+      case 'reveal_hint': {
+        const hint = npc.hints[npc.revealedHints];
+        editNpc(npc.id, (n) => ({ ...n, revealedHints: n.revealedHints + 1 }));
+        set((s) => ({ zones: s.zones.map((z) => (z.id === hint.zoneId ? { ...z, discovered: true } : z)) }));
+        addLines({ who: 'them', text: hint.text }, { who: 'note', text: 'Added to your map.' });
+        conversation?.note(`You told them: ${hint.text}`);
         break;
-        
-      case 'agree_recruit':
-        get().recruitNpc(npcId);
-        break;
-        
-      case 'turn_hostile':
-        if (npc.flags.canTurnHostile) {
-          set((s) => ({
-            entities: s.entities.map((e) =>
-              e.id === npcId ? { ...e, type: 'enemy', hostile: true } : e
-            ),
-          }));
-        }
-        break;
-        
-      case 'deescalate':
-        if (npc.flags.inStandoff) {
-          set((s) => ({
-            npcs: s.npcs.map((n) =>
-              n.id === npcId ? { ...n, flags: { ...n.flags, inStandoff: false } } : n
-            ),
-          }));
-        }
-        break;
-        
-      case 'start_quest':
-        // Quest system will be implemented separately
-        break;
-        
-      case 'end_conversation':
-        get().closeDialogue();
-        break;
-        
-      default:
-        break;
-    }
-  },
-
-  // World
-  map: generateBaseMap(),
-  entities: [],
-
-  // Run state
-  run: {
-    inRun: false,
-    currentZoneId: null,
-    duskMeter: 100,
-    inventory: [],
-  },
-
-  startRun: (zoneId) => {
-    const state = get();
-    const zone = state.zones.find((z) => z.id === zoneId);
-    if (!zone) return;
-
-    // Consume fuel for travel
-    const fuelCost = Math.ceil(zone.distance / 2);
-    if (state.resources.fuel < fuelCost) {
-      console.warn('Not enough fuel!');
-      return;
-    }
-
-    set((state) => ({
-      resources: { ...state.resources, fuel: state.resources.fuel - fuelCost },
-    }));
-
-    // Generate zone map
-    const zoneMap = generateZoneMap(zone.biome, zone.seed);
-    const startPos = findWalkablePosition(zoneMap);
-
-    // Add player entity to zone
-    const playerEntity: Entity = {
-      id: 'player',
-      type: 'player',
-      x: startPos.x,
-      y: startPos.y,
-    };
-
-    set({
-      run: {
-        inRun: true,
-        currentZoneId: zoneId,
-        duskMeter: 100,
-        inventory: [],
-      },
-      map: zoneMap,
-      entities: [playerEntity, ...zoneMap.entities],
-      player: {
-        ...state.player,
-        x: startPos.x,
-        y: startPos.y,
-      },
-      ui: { ...state.ui, showZoneMap: false },
-    });
-  },
-
-  endRun: (died = false) => {
-    const state = get();
-    
-    if (died) {
-      // Drop carried loot, return injured
-      set({
-        run: {
-          inRun: false,
-          currentZoneId: null,
-          duskMeter: 0,
-          inventory: [],
-        },
-        player: {
-          ...state.player,
-          hp: Math.max(1, state.player.hp),
-          injured: true,
-        },
-      });
-    } else {
-      // Transfer run inventory to base resources
-      const runInventory = state.run.inventory;
-      const newResources = { ...state.resources };
-      
-      for (const item of runInventory) {
-        if (item.type in newResources) {
-          newResources[item.type as keyof ResourceState] += item.stackSize;
-        }
       }
-      
+      case 'agree_recruit': {
+        editNpc(npc.id, (n) => ({ ...n, location: 'camp', disposition: Math.max(2, n.disposition) }));
+        sim.world.entities = sim.world.entities.filter((e) => e.npcId !== npc.id);
+        addLines({ who: 'note', text: `${npc.name} sets off for the camp. ${ARCHETYPE_DEFS[npc.archetype].skillBonus}.` });
+        if (npc.archetype === 'scout') {
+          const next = get().zones.find((z) => !z.discovered);
+          if (next) set((s) => ({ zones: s.zones.map((z) => (z === next ? { ...z, discovered: true } : z)) }));
+        }
+        editTalk({ over: true });
+        break;
+      }
+      case 'start_quest': {
+        const { asks } = ARCHETYPE_DEFS[npc.archetype];
+        editNpc(npc.id, (n) => ({ ...n, quest: { ...asks, done: false } }));
+        addLines({ who: 'note', text: `${npc.name} is after ${npc.want}. Bring them ${asks.amount} ${asks.resource}.` });
+        conversation?.note(`You asked them for ${asks.amount} ${asks.resource}`);
+        break;
+      }
+      case 'deescalate':
+        editNpc(npc.id, (n) => ({ ...n, inStandoff: false }));
+        addLines({ who: 'note', text: 'The gun comes down.' });
+        conversation?.note('You lowered your gun');
+        break;
+      case 'turn_hostile':
+        attack(npc);
+        editTalk({ over: true });
+        break;
+      case 'end_conversation':
+        editTalk({ over: true });
+        break;
+    }
+  };
+
+  const attack = (npc: NpcCard) => {
+    editNpc(npc.id, (n) => ({ ...n, inStandoff: false, disposition: -5 }));
+    sim.world.entities = sim.world.entities.map((e) =>
+      e.npcId === npc.id ? { ...e, kind: 'raider', hp: 60, cooldown: 1, npcId: undefined } : e,
+    );
+  };
+
+  return {
+    ...freshGame(),
+    phase: 'title',
+    panel: null,
+    pack: {},
+    dusk: 100,
+    prompt: '',
+    toast: null,
+    report: null,
+    talk: null,
+
+    newGame: () => {
+      enterCamp(freshGame());
+      save();
+      toast('Keep the fire going. Talk to people, build, and go out for supplies.');
+    },
+
+    continueGame: () => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as Saved | null;
+        if (!saved?.camp || !saved.npcs?.length) return false;
+        enterCamp(saved);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    quitToTitle: () => {
+      if (get().phase === 'camp') save();
+      set({ phase: 'title', panel: null, talk: null });
+    },
+
+    openPanel: (panel) => set({ panel }),
+    say: toast,
+
+    interact: () => {
+      const target = nearest(sim.world);
+      if (!target) return;
+      if (target.kind === 'npc' && target.npcId) return get().openTalk(target.npcId);
+      if (target.kind === 'exit') return get().finishRun('home');
+      if (target.kind === 'hearth') return get().sleep();
+      if (target.loot) {
+        const { resource, amount } = target.loot;
+        const taken = roomFor(get().pack, resource, amount);
+        if (!taken) return toast('Your pack is full. Drop something with I, or head back.');
+        set((s) => ({ pack: { ...s.pack, [resource]: (s.pack[resource] ?? 0) + taken } }));
+        if (taken < amount) target.loot.amount -= taken;
+        else sim.world.entities = sim.world.entities.filter((e) => e !== target);
+        toast(`Picked up ${taken} ${resource}`);
+      }
+    },
+
+    startRun: (zoneId) => {
+      const { zones, npcs, resources, camp, wentOut, phase } = get();
+      const zone = zones.find((z) => z.id === zoneId);
+      if (!zone?.discovered || wentOut || phase !== 'camp') return;
+      const cost = fuelCost(zone, has(npcs, 'mechanic'));
+      if (resources.fuel < cost) return toast('Not enough fuel to get there.');
+      const { world, npcs: strangers } = zoneWorld(zone, camp.day, (a: Archetype) => createNpc(a, 'field', zones));
+      sim.world = world;
       set({
-        resources: newResources,
-        run: {
-          inRun: false,
-          currentZoneId: null,
-          duskMeter: 0,
-          inventory: [],
-        },
+        phase: 'run',
+        panel: null,
+        wentOut: true,
+        resources: addTo(resources, { fuel: -cost }),
+        npcs: [...npcs, ...strangers],
+        pack: {},
+        dusk: 100,
       });
-    }
+      toast(`${zone.name}. Get back here before dark.`);
+    },
 
-    // Return to base
-    const baseMap = generateBaseMap();
-    const startPos = findWalkablePosition(baseMap);
-    
-    const playerEntity: Entity = {
-      id: 'player',
-      type: 'player',
-      x: startPos.x,
-      y: startPos.y,
-    };
+    finishRun: (how) => {
+      if (get().phase !== 'run') return;
+      get().closeTalk();
+      const { pack, resources, camp } = get();
+      const haul = Object.entries(pack).filter(([, n]) => n).map(([r, n]) => `${n} ${r}`).join(', ');
+      if (how === 'home') {
+        enterCamp({ npcs: home(get().npcs), resources: addTo(resources, pack) });
+        toast(haul ? `Brought back ${haul}` : 'Back at camp, empty handed.');
+        save();
+      } else {
+        enterCamp({ npcs: home(get().npcs), hp: 25, camp: { ...camp, morale: Math.max(0, camp.morale - 8) } });
+        toast('Someone dragged you home. Everything you were carrying is gone.');
+        get().sleep();
+      }
+    },
 
-    set({
-      map: baseMap,
-      entities: [playerEntity],
-      player: {
-        ...get().player,
-        x: startPos.x,
-        y: startPos.y,
-      },
-    });
-  },
+    hurt: (amount) => {
+      const hp = Math.max(0, get().hp - amount);
+      set({ hp });
+      if (hp === 0) get().finishRun('carried');
+    },
 
-  tickDusk: (amount) => set((state) => {
-    const newDusk = Math.max(0, state.run.duskMeter - amount);
-    
-    // If dusk reaches 0, force extraction with penalty
-    if (newDusk === 0 && state.run.duskMeter > 0) {
-      // This would trigger escalating threats, but for M1 we'll just warn
-      console.warn('Dusk! Time to extract!');
-    }
-    
-    return {
-      run: { ...state.run, duskMeter: newDusk },
-    };
-  }),
+    useAmmo: (amount) => set((s) => ({ resources: addTo(s.resources, { ammo: -amount }) })),
 
-  collectLoot: (lootId) => set((state) => {
-    const lootEntity = state.entities.find((e) => e.id === lootId && e.type === 'loot');
-    if (!lootEntity) return state;
+    drop: (resource) => set((s) => ({ pack: { ...s.pack, [resource]: 0 } })),
 
-    // Generate random loot item (simplified for M1)
-    const resources: (keyof ResourceState)[] = ['food', 'water', 'meds', 'scrap', 'parts', 'fuel', 'ammo'];
-    const randomResource = resources[Math.floor(Math.random() * resources.length)];
-    const amount = Math.floor(Math.random() * 5) + 1;
-
-    // Create inventory item
-    const newItem: InventoryItem = {
-      id: `${randomResource}_${Date.now()}`,
-      name: randomResource,
-      type: randomResource,
-      weight: 1,
-      stackSize: amount,
-    };
-
-    // Check carry weight
-    const currentWeight = calculateWeight(state.run.inventory);
-    if (currentWeight + newItem.weight * newItem.stackSize > MAX_CARRY_WEIGHT) {
-      console.warn('Inventory full!');
-      return state;
-    }
-
-    // Add to run inventory and remove loot entity
-    return {
-      run: {
-        ...state.run,
-        inventory: [...state.run.inventory, newItem],
-      },
-      entities: state.entities.filter((e) => e.id !== lootId),
-    };
-  }),
-
-  // UI state
-  ui: {
-    showInventory: false,
-    showBuildMenu: false,
-    showDialogue: false,
-    showZoneMap: false,
-    showDayReport: false,
-    dialogueNpcId: null,
-  },
-
-  toggleInventory: () => set((state) => ({
-    ui: { ...state.ui, showInventory: !state.ui.showInventory },
-  })),
-
-  toggleBuildMenu: () => set((state) => ({
-    ui: { ...state.ui, showBuildMenu: !state.ui.showBuildMenu },
-  })),
-
-  toggleZoneMap: () => set((state) => ({
-    ui: { ...state.ui, showZoneMap: !state.ui.showZoneMap },
-  })),
-
-  openDialogue: (npcId) => set((state) => ({
-    ui: { ...state.ui, showDialogue: true, dialogueNpcId: npcId },
-  })),
-
-  closeDialogue: () => set((state) => ({
-    ui: { ...state.ui, showDialogue: false, dialogueNpcId: null },
-  })),
-
-  closeDayReport: () => set((state) => ({
-    ui: { ...state.ui, showDayReport: false },
-    dayResult: null,
-  })),
-
-  // Save/Load
-  saveGame: () => {
-    try {
-      const state = get();
-      const saveData = {
-        player: state.player,
-        resources: state.resources,
-        camp: state.camp,
-        zones: state.zones,
-        meta: { day: state.camp.day },
-      };
-      localStorage.setItem('lastsignal.save.v1', JSON.stringify(saveData));
-    } catch (error) {
-      console.error('Failed to save game:', error);
-    }
-  },
-
-  loadGame: () => {
-    try {
-      const saveDataStr = localStorage.getItem('lastsignal.save.v1');
-      if (!saveDataStr) return false;
-      
-      const saveData = JSON.parse(saveDataStr);
-      const state = get();
-      
+    build: (type) => {
+      const { resources, camp } = get();
+      const def = STRUCTURE_DEFS[type];
+      if (resources.parts < def.cost.parts || resources.scrap < def.cost.scrap) return;
+      if (def.limit && count(camp.structures, type) >= def.limit) return;
+      const spot = findSpot(sim.world.map, camp.structures, type, sim.world.player);
+      if (!spot) return toast('No room left to build that.');
       set({
-        player: saveData.player,
-        resources: saveData.resources,
-        camp: saveData.camp,
-        zones: saveData.zones,
+        resources: addTo(resources, { parts: -def.cost.parts, scrap: -def.cost.scrap }),
+        camp: { ...camp, structures: [...camp.structures, { id: `${type}-${Date.now()}`, type, ...spot }] },
+        panel: null,
       });
-      
-      // Regenerate base map
-      const map = generateBaseMap();
-      const playerEntity: Entity = {
-        id: 'player',
-        type: 'player',
-        x: saveData.player.x,
-        y: saveData.player.y,
-      };
-      
-      // Recreate structure entities from saved structures
-      const structureEntities: Entity[] = saveData.camp.structures.map((s: Structure) => ({
-        id: s.id,
-        type: 'structure' as const,
-        x: s.x,
-        y: s.y,
-        data: { structureType: s.type },
-      }));
-      
-      set({
-        map,
-        entities: [playerEntity, ...structureEntities],
-      });
-      
-      return true;
-    } catch (error) {
-      console.error('Failed to load game:', error);
-      return false;
-    }
-  },
+      toast(`${def.name} built`);
+      save();
+    },
 
-  // Initialize game
-  initGame: () => {
-    // Try to load saved game first
-    const loaded = get().loadGame();
-    if (loaded) {
-      console.log('Loaded saved game');
-      return;
-    }
-    
-    // Otherwise start new game
-    const map = generateBaseMap();
-    const startPos = findWalkablePosition(map);
-    
-    set({
-      map,
-      player: {
-        x: startPos.x,
-        y: startPos.y,
-        hp: 100,
-        maxHp: 100,
-        speed: 4,
-        injured: false,
-      },
-      entities: [
-        {
-          id: 'player',
-          type: 'player',
-          x: startPos.x,
-          y: startPos.y,
-        },
-      ],
-    });
-    
-    // Spawn initial camp NPCs
-    const { spawnNpc } = get();
-    spawnNpc('medic', 'camp');
-    spawnNpc('mechanic', 'camp');
-    spawnNpc('quartermaster', 'camp');
-  },
-}));
+    sleep: () => {
+      if (get().phase !== 'camp') return;
+      const { result, report, ...next } = endDay(get());
+      set({ ...next, report, wentOut: false, panel: 'report' });
+      sim.world = campWorld(next.npcs);
+      if (result === 'playing') save();
+      else forget();
+      if (result !== 'playing') set({ phase: result });
+    },
+
+    closeReport: () => set({ panel: null }),
+
+    openTalk: (npcId) => {
+      const npc = get().npcs.find((n) => n.id === npcId);
+      if (!npc) return;
+      const hello = greeting(npc);
+      set({
+        panel: 'talk',
+        talk: { npcId, lines: [{ who: 'them', text: hello }], thinking: false, shift: 0, used: new Set(), trading: false, over: false, gave: false },
+      });
+      const { status, bases } = useAi.getState();
+      if (status === 'ready' && bases) {
+        conversation = new Conversation(
+          bases,
+          aiQueue,
+          () => get().npcs.find((n) => n.id === npcId) ?? npc,
+          () => {
+            const { camp, resources, npcs } = get();
+            return { day: camp.day, morale: camp.morale, food: resources.food, people: home(npcs).length };
+          },
+          hello,
+          (facts) => {
+            editNpc(npcId, (n) => ({ ...n, facts: rememberFacts(n.facts, facts) }));
+            if (get().phase === 'camp') save();
+          },
+        );
+      }
+    },
+
+    choose: (reply) => {
+      const talk = get().talk;
+      if (!talk || talk.over || talk.thinking) return;
+      if (reply.id !== 'trade') editTalk({ used: new Set(talk.used).add(reply.id) });
+      addLines({ who: 'you', text: reply.text });
+      conversation?.note(`They said: ${reply.text} You answered: ${reply.turn.say}`);
+      apply(reply.turn);
+    },
+
+    speak: async (text) => {
+      const said = text.trim().slice(0, 200);
+      const talk = get().talk;
+      const current = conversation;
+      if (!said || !talk || talk.over || talk.thinking || !current) return;
+      addLines({ who: 'you', text: said });
+      editTalk({ thinking: true });
+      const turn = await current.say(said, context());
+      if (conversation !== current) return; // they walked away while waiting
+      editTalk({ thinking: false });
+      apply(turn);
+      if (current.failures >= 2) {
+        useAi.setState({ status: 'failed' });
+        addLines({ who: 'note', text: 'The on-device model stopped responding. You can still use the quick replies.' });
+      }
+    },
+
+    give: () => {
+      const { talk, phase, pack, resources } = get();
+      const npc = theOther();
+      if (!talk || !npc || talk.gave || talk.over || talk.thinking) return;
+      const mine = phase === 'run' ? pack.food ?? 0 : resources.food;
+      if (mine < 1) return;
+      if (phase === 'run') set({ pack: { ...pack, food: mine - 1 } });
+      else set({ resources: addTo(resources, { food: -1 }) });
+      editTalk({ gave: true });
+      addLines({ who: 'you', text: 'Here. You look like you could use this.' });
+      conversation?.note('They gave you some of their food');
+      apply({ say: npc.inStandoff ? '...Huh. Nobody does that.' : 'You sure? Thank you.', mood: 'friendly', intent: 'none', dispositionDelta: 1 });
+    },
+
+    deliver: () => {
+      const npc = theOther();
+      const { resources, camp, talk } = get();
+      if (!npc?.quest || npc.quest.done || !talk || talk.over || resources[npc.quest.resource] < npc.quest.amount) return;
+      const { resource, amount } = npc.quest;
+      set({
+        resources: addTo(resources, { [resource]: -amount }),
+        camp: { ...camp, morale: Math.min(100, camp.morale + 10) },
+      });
+      editNpc(npc.id, (n) => ({ ...n, disposition: clampDisposition(n.disposition + 2), quest: { resource, amount, done: true } }));
+      addLines(
+        { who: 'you', text: `Here's the ${resource} you asked for.` },
+        { who: 'them', text: "You actually did it. I won't forget this." },
+        { who: 'note', text: 'Word gets around the camp. Morale +10.' },
+      );
+      conversation?.note(`They brought you the ${amount} ${resource} you asked for`);
+      save();
+    },
+
+    trade: (resource, amount, mode) => {
+      const npc = theOther();
+      const { resources } = get();
+      if (!npc || !get().talk?.trading) return;
+      const cost = price(npc, resource, amount, mode);
+      if (mode === 'buy' ? resources.scrap < cost : resources[resource] < amount) return;
+      set({
+        resources: addTo(resources, mode === 'buy' ? { scrap: -cost, [resource]: amount } : { scrap: cost, [resource]: -amount }),
+      });
+      addLines({ who: 'note', text: `${mode === 'buy' ? 'Bought' : 'Sold'} ${amount} ${resource} for ${cost} scrap.` });
+      conversation?.note(`They ${mode === 'buy' ? 'bought' : 'sold you'} ${amount} ${resource}`);
+    },
+
+    setTrading: (trading) => editTalk({ trading }),
+
+    closeTalk: () => {
+      const npc = theOther();
+      if (!get().talk) return;
+      void conversation?.close();
+      conversation = null;
+      if (npc?.inStandoff) {
+        attack(npc);
+        toast(`${npc.name} attacks!`);
+      }
+      set({ talk: null, panel: null });
+      if (get().phase === 'camp') save();
+    },
+  };
+});
+
+export { DAYS_ON_AIR_TO_WIN, replies };

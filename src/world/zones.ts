@@ -1,134 +1,118 @@
-import { Biome, Resource } from '../game/types';
+import type { Archetype, Biome, Resource, Tile, Zone } from '../game/types';
 
-export interface ZoneDef {
-  name: string;
-  biome: Biome;
+interface ZoneDef {
   description: string;
-  hazardDensity: number; // 0-1
-  lootTable: LootEntry[];
-  npcSpawnTable: NpcSpawnEntry[];
+  ground: Tile;
+  obstacle: Tile;
+  obstacles: number;
+  loot: { resource: Resource; weight: number; min: number; max: number }[];
+  npcs: { archetype: Archetype; weight: number }[];
 }
 
-export interface LootEntry {
-  resource: Resource | "tool" | "weapon";
-  weight: number;
-  minAmount: number;
-  maxAmount: number;
-}
-
-export interface NpcSpawnEntry {
-  archetype: string;
-  weight: number;
-}
-
-// 5 biome definitions
 export const ZONE_DEFS: Record<Biome, ZoneDef> = {
   mall: {
-    name: "Flooded Mall",
-    biome: "mall",
-    description: "Collapsed shopping center, ankle-deep water",
-    hazardDensity: 0.3,
-    lootTable: [
-      { resource: "food", weight: 5, minAmount: 2, maxAmount: 8 },
-      { resource: "water", weight: 3, minAmount: 1, maxAmount: 4 },
-      { resource: "meds", weight: 2, minAmount: 1, maxAmount: 3 },
-      { resource: "scrap", weight: 4, minAmount: 3, maxAmount: 10 },
-      { resource: "parts", weight: 1, minAmount: 1, maxAmount: 2 },
+    description: 'A collapsed shopping center, half under water',
+    ground: 'floor',
+    obstacle: 'water',
+    obstacles: 60,
+    loot: [
+      { resource: 'food', weight: 5, min: 2, max: 6 },
+      { resource: 'water', weight: 4, min: 2, max: 5 },
+      { resource: 'meds', weight: 1, min: 1, max: 3 },
+      { resource: 'scrap', weight: 4, min: 3, max: 8 },
+      { resource: 'parts', weight: 1, min: 1, max: 2 },
     ],
-    npcSpawnTable: [
-      { archetype: "trader", weight: 3 },
-      { archetype: "wanderer", weight: 2 },
-    ],
-  },
-  
-  motor: {
-    name: "Motor Pool",
-    biome: "motor",
-    description: "Burned-out vehicle depot",
-    hazardDensity: 0.4,
-    lootTable: [
-      { resource: "fuel", weight: 5, minAmount: 3, maxAmount: 10 },
-      { resource: "parts", weight: 4, minAmount: 2, maxAmount: 6 },
-      { resource: "scrap", weight: 5, minAmount: 5, maxAmount: 15 },
-      { resource: "ammo", weight: 2, minAmount: 2, maxAmount: 8 },
-      { resource: "tool", weight: 2, minAmount: 1, maxAmount: 1 },
-    ],
-    npcSpawnTable: [
-      { archetype: "mechanic", weight: 3 },
-      { archetype: "raider", weight: 2 },
+    npcs: [
+      { archetype: 'trader', weight: 3 },
+      { archetype: 'wanderer', weight: 2 },
     ],
   },
-  
   grain: {
-    name: "Grain Elevator",
-    biome: "grain",
-    description: "Tilting concrete silos, rat-infested",
-    hazardDensity: 0.2,
-    lootTable: [
-      { resource: "food", weight: 6, minAmount: 5, maxAmount: 15 },
-      { resource: "water", weight: 2, minAmount: 1, maxAmount: 3 },
-      { resource: "scrap", weight: 3, minAmount: 2, maxAmount: 8 },
-      { resource: "fuel", weight: 2, minAmount: 1, maxAmount: 4 },
+    description: 'Tilting concrete silos, overrun by dogs',
+    ground: 'grass',
+    obstacle: 'rubble',
+    obstacles: 50,
+    loot: [
+      { resource: 'food', weight: 6, min: 4, max: 10 },
+      { resource: 'water', weight: 3, min: 2, max: 5 },
+      { resource: 'scrap', weight: 3, min: 2, max: 8 },
+      { resource: 'fuel', weight: 2, min: 1, max: 4 },
     ],
-    npcSpawnTable: [
-      { archetype: "quartermaster", weight: 2 },
-      { archetype: "wanderer", weight: 3 },
+    npcs: [
+      { archetype: 'quartermaster', weight: 1 },
+      { archetype: 'oldtimer', weight: 2 },
+      { archetype: 'wanderer', weight: 3 },
     ],
   },
-  
+  motor: {
+    description: 'A burned-out vehicle depot',
+    ground: 'grass',
+    obstacle: 'rubble',
+    obstacles: 80,
+    loot: [
+      { resource: 'fuel', weight: 5, min: 3, max: 8 },
+      { resource: 'parts', weight: 5, min: 2, max: 5 },
+      { resource: 'scrap', weight: 5, min: 5, max: 12 },
+      { resource: 'ammo', weight: 2, min: 2, max: 8 },
+    ],
+    npcs: [
+      { archetype: 'mechanic', weight: 3 },
+      { archetype: 'raider', weight: 3 },
+    ],
+  },
   clinic: {
-    name: "Clinic Ruins",
-    biome: "clinic",
-    description: "Half-collapsed medical facility",
-    hazardDensity: 0.5,
-    lootTable: [
-      { resource: "meds", weight: 6, minAmount: 3, maxAmount: 10 },
-      { resource: "water", weight: 3, minAmount: 2, maxAmount: 6 },
-      { resource: "scrap", weight: 3, minAmount: 2, maxAmount: 6 },
-      { resource: "parts", weight: 2, minAmount: 1, maxAmount: 3 },
+    description: 'A half-collapsed hospital wing',
+    ground: 'floor',
+    obstacle: 'hazard',
+    obstacles: 60,
+    loot: [
+      { resource: 'meds', weight: 6, min: 2, max: 6 },
+      { resource: 'water', weight: 4, min: 2, max: 6 },
+      { resource: 'food', weight: 2, min: 2, max: 5 },
+      { resource: 'parts', weight: 2, min: 1, max: 3 },
     ],
-    npcSpawnTable: [
-      { archetype: "medic", weight: 4 },
-      { archetype: "trader", weight: 1 },
+    npcs: [
+      { archetype: 'medic', weight: 3 },
+      { archetype: 'trader', weight: 1 },
+      { archetype: 'raider', weight: 1 },
     ],
   },
-  
   rail: {
-    name: "Rail Yard",
-    biome: "rail",
-    description: "Derailed freight cars and twisted tracks",
-    hazardDensity: 0.6,
-    lootTable: [
-      { resource: "ammo", weight: 4, minAmount: 5, maxAmount: 15 },
-      { resource: "fuel", weight: 4, minAmount: 4, maxAmount: 12 },
-      { resource: "parts", weight: 5, minAmount: 3, maxAmount: 8 },
-      { resource: "scrap", weight: 6, minAmount: 8, maxAmount: 20 },
-      { resource: "weapon", weight: 2, minAmount: 1, maxAmount: 1 },
+    description: 'Derailed freight cars and twisted track',
+    ground: 'grass',
+    obstacle: 'rubble',
+    obstacles: 90,
+    loot: [
+      { resource: 'ammo', weight: 4, min: 5, max: 12 },
+      { resource: 'fuel', weight: 3, min: 3, max: 8 },
+      { resource: 'parts', weight: 6, min: 3, max: 7 },
+      { resource: 'scrap', weight: 6, min: 6, max: 14 },
     ],
-    npcSpawnTable: [
-      { archetype: "scout", weight: 2 },
-      { archetype: "raider", weight: 3 },
-      { archetype: "oldtimer", weight: 1 },
+    npcs: [
+      { archetype: 'scout', weight: 2 },
+      { archetype: 'raider', weight: 3 },
+      { archetype: 'oldtimer', weight: 1 },
     ],
   },
 };
 
-// Weighted random selection helper
-export function weightedRandom<T extends { weight: number }>(
-  items: T[],
-  rng: { next(): number }
-): T | null {
-  if (items.length === 0) return null;
-  
-  const totalWeight = items.reduce((sum, item) => sum + item.weight, 0);
-  let random = rng.next() * totalWeight;
-  
-  for (const item of items) {
-    random -= item.weight;
-    if (random <= 0) {
-      return item;
-    }
-  }
-  
-  return items[items.length - 1];
+export const START_ZONES: Zone[] = [
+  { id: 'mall', name: 'Flooded Mall', biome: 'mall', distance: 3, discovered: true, seed: 12345 },
+  { id: 'grain', name: 'Grain Elevator', biome: 'grain', distance: 6, discovered: false, seed: 34567 },
+  { id: 'motor', name: 'Motor Pool', biome: 'motor', distance: 8, discovered: false, seed: 23456 },
+  { id: 'clinic', name: 'Clinic Ruins', biome: 'clinic', distance: 10, discovered: false, seed: 45678 },
+  { id: 'rail', name: 'Rail Yard', biome: 'rail', distance: 12, discovered: false, seed: 56789 },
+];
+
+/** Close zones are walked to, so running out of fuel never ends the game. */
+export function fuelCost(zone: Zone, hasMechanic: boolean): number {
+  if (zone.distance <= 4) return 0;
+  return Math.ceil((zone.distance / 2) * (hasMechanic ? 0.75 : 1));
+}
+
+/** A true description of a zone, taken from the tables above. */
+export function describeZone(zone: Zone): string {
+  const [first, second] = [...ZONE_DEFS[zone.biome].loot].sort((a, b) => b.weight - a.weight);
+  const danger = zone.distance >= 10 ? 'Dangerous, though.' : 'Watch for dogs.';
+  return `There's a place called the ${zone.name}, ${zone.distance} km out. Mostly ${first.resource} and ${second.resource}. ${danger}`;
 }

@@ -1,4 +1,4 @@
-# LAST SIGNAL — AI Agent Architecture (Chrome Prompt API)
+# EMBERS — AI Agent Architecture (Chrome Prompt API)
 
 How the game uses Chrome's built-in `LanguageModel` (Gemini Nano, on-device). This doc is the contract between game design and implementation: every AI behavior here has a defined fallback and a defined token budget.
 
@@ -8,7 +8,7 @@ How the game uses Chrome's built-in `LanguageModel` (Gemini Nano, on-device). Th
 
 1. **The model never mutates game state.** It returns structured JSON; the game validates it and maps a small whitelist of intents to real actions. Anything malformed or out-of-whitelist is treated as `intent: "none"`.
 2. **One inference at a time.** On-device inference shares one accelerator. All `prompt()` calls go through a single async queue (`AiQueue`). The dialogue UI shows a "thinking…" indicator while queued/running.
-3. **Token frugality is a design constraint, not an optimization.** The session context is small — read `session.inputQuota` at runtime rather than hardcoding an assumption, and budget every prompt component (see §6). Listen for the `contextoverflow` event and recover (see §6.3).
+3. **Token frugality is a design constraint, not an optimization.** The session context is small — read `session.contextWindow` at runtime rather than hardcoding an assumption, and budget every prompt component (see §6). Listen for the `contextoverflow` event and recover (see §6.3).
 4. **Always playable without AI.** `availability()` gates the whole subsystem; "downloadable/downloading" shows an optional opt-in download with progress; "unavailable" (or any persistent error) silently switches every NPC to scripted quick-reply dialogue.
 
 ## 2. Lifecycle and session topology
@@ -92,7 +92,7 @@ Preconditions failing ⇒ intent downgraded to `none` and (where sensible) a can
 
 ## 6. Token budget and memory
 
-### 6.1 Budget per conversation (assume a small quota; verify `inputQuota` at runtime)
+### 6.1 Budget per conversation (assume a small quota; verify `contextWindow` at runtime)
 
 | Component | Budget | Notes |
 |---|---|---|
@@ -125,7 +125,7 @@ NPC persistent memory is **owned by game state**, not by the session: an array o
 
 ### 6.3 Overflow and long conversations
 
-- Subscribe to `contextoverflow` on each clone; also check `inputUsage / inputQuota` before each turn.
+- Subscribe to `contextoverflow` on each clone; also check `contextUsage / contextWindow` before each turn.
 - At >75% quota: run a memory-extraction call (§7) on the conversation so far, `destroy()` the clone, re-clone from base, re-seed with an updated character card (which now contains the extracted facts). The player just sees a normal pause.
 
 ## 7. Memory extraction (utility call)

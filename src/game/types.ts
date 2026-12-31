@@ -1,29 +1,46 @@
-// Core types for Last Signal - write these first, import everywhere
+export const RESOURCES = ['food', 'water', 'meds', 'scrap', 'parts', 'fuel', 'ammo'] as const;
+export type Resource = (typeof RESOURCES)[number];
+export type Resources = Record<Resource, number>;
+/** What the player is carrying on a run. */
+export type Pack = Partial<Resources>;
 
-export type Resource = "food" | "water" | "meds" | "scrap" | "parts" | "fuel" | "ammo";
+export type Archetype =
+  | 'medic'
+  | 'mechanic'
+  | 'scout'
+  | 'quartermaster'
+  | 'oldtimer'
+  | 'trader'
+  | 'raider'
+  | 'wanderer';
 
-export type Archetype = 
-  | "medic" 
-  | "mechanic" 
-  | "scout" 
-  | "quartermaster" 
-  | "oldtimer" 
-  | "trader" 
-  | "raider" 
-  | "wanderer";
+export const MOODS = ['friendly', 'neutral', 'wary', 'angry', 'afraid'] as const;
+export type Mood = (typeof MOODS)[number];
 
-export type Mood = "friendly" | "neutral" | "wary" | "angry" | "afraid";
+/** Everything a conversation can do to the game. Nothing else a character says has any effect. */
+export const INTENTS = [
+  'none',
+  'offer_trade',
+  'reveal_hint',
+  'agree_recruit',
+  'refuse_recruit',
+  'start_quest',
+  'deescalate',
+  'turn_hostile',
+  'end_conversation',
+] as const;
+export type NpcIntent = (typeof INTENTS)[number];
 
-export type NpcIntent =
-  | "none"
-  | "offer_trade"
-  | "reveal_hint"
-  | "agree_recruit"
-  | "refuse_recruit"
-  | "start_quest"
-  | "deescalate"
-  | "turn_hostile"
-  | "end_conversation";
+export interface Hint {
+  text: string;
+  zoneId: string;
+}
+
+export interface Quest {
+  resource: Resource;
+  amount: number;
+  done: boolean;
+}
 
 export interface NpcCard {
   id: string;
@@ -32,17 +49,13 @@ export interface NpcCard {
   traits: [string, string];
   want: string;
   secret: string;
-  disposition: number; // clamped [-5, 5]
-  facts: string[]; // ≤6, FIFO
-  hints: string[];
+  disposition: number; // -5 to 5
+  facts: string[]; // what they remember about the player, newest last
+  hints: Hint[];
   revealedHints: number;
-  flags: {
-    trader: boolean;
-    recruitable: boolean;
-    canTurnHostile: boolean;
-    inStandoff: boolean;
-  };
-  location: "camp" | { zoneId: string };
+  quest: Quest | null;
+  inStandoff: boolean;
+  location: 'camp' | 'field';
 }
 
 export interface NpcTurn {
@@ -52,109 +65,62 @@ export interface NpcTurn {
   dispositionDelta: -1 | 0 | 1;
 }
 
-// Additional game state types
-
-export interface PlayerState {
-  x: number;
-  y: number;
-  hp: number;
-  maxHp: number;
-  speed: number;
-  injured: boolean;
-}
-
-export interface ResourceState {
-  food: number;
-  water: number;
-  meds: number;
-  scrap: number;
-  parts: number;
-  fuel: number;
-  ammo: number;
-}
-
-export interface InventoryItem {
-  id: string;
-  name: string;
-  type: Resource | "tool" | "weapon" | "misc";
-  weight: number;
-  stackSize: number;
-}
-
-export interface CampState {
-  population: number;
-  maxPopulation: number;
-  morale: number; // 0-100
-  day: number;
-  structures: Structure[];
-}
+export type StructureType =
+  | 'bunk'
+  | 'still'
+  | 'garden'
+  | 'workshop'
+  | 'radio'
+  | 'barricade'
+  | 'infirmary';
 
 export interface Structure {
   id: string;
   type: StructureType;
   x: number;
   y: number;
-  built: boolean;
 }
 
-export type StructureType = 
-  | "bunk" 
-  | "still" 
-  | "garden" 
-  | "workshop" 
-  | "radio" 
-  | "barricade" 
-  | "infirmary";
+export interface Camp {
+  day: number;
+  morale: number; // 0 to 100
+  hungryDays: number;
+  radioDays: number;
+  structures: Structure[];
+}
+
+export type Biome = 'mall' | 'motor' | 'grain' | 'clinic' | 'rail';
 
 export interface Zone {
   id: string;
   name: string;
   biome: Biome;
-  x: number;
-  y: number;
-  distance: number; // affects fuel cost
+  distance: number; // km, sets fuel cost and danger
   discovered: boolean;
   seed: number;
 }
 
-export type Biome = "mall" | "motor" | "grain" | "clinic" | "rail";
-
-export interface Entity {
-  id: string;
-  type: EntityType;
-  x: number;
-  y: number;
-  hp?: number;
-  maxHp?: number;
-  hostile?: boolean;
-  npcCard?: NpcCard;
-  data?: Record<string, any>; // For additional type-specific data
-}
-
-export type EntityType = "player" | "npc" | "enemy" | "loot" | "structure";
-
-export type Tile = 
-  | "floor" 
-  | "wall" 
-  | "door" 
-  | "grass" 
-  | "rubble" 
-  | "water" 
-  | "hazard";
+export type Tile = 'floor' | 'wall' | 'door' | 'grass' | 'rubble' | 'water' | 'hazard';
 
 export interface MapData {
   width: number;
   height: number;
   tiles: Tile[];
-  entities: Entity[];
 }
 
-export interface GameInput {
-  up: boolean;
-  down: boolean;
-  left: boolean;
-  right: boolean;
-  interact: boolean;
-  inventory: boolean;
-  build: boolean;
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** Positions are tile coordinates of the entity's centre. */
+export interface Entity extends Point {
+  id: string;
+  kind: 'npc' | 'dog' | 'raider' | 'loot' | 'exit' | 'hearth';
+  hp?: number;
+  cooldown?: number;
+  npcId?: string;
+  loot?: { resource: Resource; amount: number };
+  target?: Point;
+  wait?: number;
 }

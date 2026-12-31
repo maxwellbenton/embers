@@ -1,51 +1,37 @@
 import { useEffect, useRef } from 'react';
-import { GameLoop } from './engine/loop';
-import { useGameStore } from './game/store';
-import { HUD } from './ui/HUD';
-import { ZoneMap } from './ui/ZoneMap';
-import { Inventory } from './ui/Inventory';
+import { useAi } from './ai/manager';
+import { startLoop } from './engine/loop';
+import { useGame } from './game/store';
 import { BuildMenu } from './ui/BuildMenu';
 import { DayReport } from './ui/DayReport';
 import { Dialogue } from './ui/Dialogue';
-import './styles.css';
+import { Ending } from './ui/Ending';
+import { HUD } from './ui/HUD';
+import { PackPanel } from './ui/PackPanel';
+import { Settings } from './ui/Settings';
+import { Title } from './ui/Title';
+import { ZoneMap } from './ui/ZoneMap';
 
 export function App() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const gameLoopRef = useRef<GameLoop | null>(null);
-  const initGame = useGameStore((state) => state.initGame);
-  const dayResult = useGameStore((state) => state.dayResult);
-  const showDayReport = useGameStore((state) => state.ui.showDayReport);
-  const closeDayReport = useGameStore((state) => state.closeDayReport);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const phase = useGame((s) => s.phase);
+  const panel = useGame((s) => s.panel);
 
-  useEffect(() => {
-    initGame();
-  }, []);
-
-  useEffect(() => {
-    if (canvasRef.current && !gameLoopRef.current) {
-      gameLoopRef.current = new GameLoop(canvasRef.current);
-      gameLoopRef.current.start();
-    }
-
-    return () => {
-      if (gameLoopRef.current) {
-        gameLoopRef.current.stop();
-        gameLoopRef.current = null;
-      }
-    };
-  }, []);
+  useEffect(() => startLoop(canvas.current!), []);
+  useEffect(() => void useAi.getState().init(), []);
 
   return (
-    <div className="app">
-      <HUD />
-      <ZoneMap />
-      <Inventory />
-      <BuildMenu />
-      <Dialogue />
-      {showDayReport && <DayReport result={dayResult} onClose={closeDayReport} />}
-      <div className="game-container">
-        <canvas ref={canvasRef} className="game-canvas" />
-      </div>
-    </div>
+    <>
+      <canvas ref={canvas} className="game" />
+      {phase === 'title' && <Title />}
+      {(phase === 'camp' || phase === 'run') && <HUD />}
+      {panel === 'zones' && <ZoneMap />}
+      {panel === 'build' && <BuildMenu />}
+      {panel === 'pack' && <PackPanel />}
+      {panel === 'talk' && <Dialogue />}
+      {panel === 'settings' && <Settings />}
+      {panel === 'report' && <DayReport />}
+      {(phase === 'lost' || phase === 'won') && panel !== 'report' && <Ending />}
+    </>
   );
 }

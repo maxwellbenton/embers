@@ -1,6 +1,6 @@
-# LAST SIGNAL — Game Design Document
+# EMBERS — Game Design Document
 
-Working title: **Last Signal**. A top-down, browser-based, post-apocalyptic rogue-lite about keeping a tiny settlement alive — where every survivor you meet is backed by an on-device LLM instead of a dialogue tree.
+Working title: **Embers**. A top-down, browser-based, post-apocalyptic rogue-lite about keeping a tiny settlement alive — where every survivor you meet is backed by an on-device LLM instead of a dialogue tree.
 
 ---
 
@@ -79,7 +79,7 @@ What conversation can mechanically do (the full whitelist of LLM "intents" — s
 ## 7. Failure, win, and session shape
 
 - **Game over:** camp population reaches 0, or the camp is overrun in a raid.
-- **Victory (v1):** repair the Radio Mast to max and make contact with the "last signal" — a scripted endgame convoy event after ~20–30 in-game days.
+- **Victory (v1):** repair the Radio Mast to max and make contact with the convoy — a scripted endgame convoy event after ~20–30 in-game days.
 - **Session shape:** one in-game day ≈ 8–12 real minutes. Auto-save at the start of each day (localStorage-equivalent persistence is handled by the app shell, not the artifact runtime — see doc 03 §2 for the constraint).
 
 ## 8. Presentation

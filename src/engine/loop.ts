@@ -1,185 +1,86 @@
+import { sim, useGame, type Panel } from '../game/store';
+import { nearest, step } from '../world/world';
+import { Input } from './input';
 import { Renderer } from './renderer';
-import { InputManager } from './input';
-import { Camera, updateCamera } from './camera';
-import { useGameStore } from '../game/store';
-import { TILE_SIZE, TILE_SCALE } from '../world/tiles';
 
-const SCALED_TILE_SIZE = TILE_SIZE * TILE_SCALE;
-const FIXED_TIMESTEP = 1000 / 60; // 60 FPS
-const MAX_FRAME_TIME = 250; // Catch spiral of death
-const DUSK_TICK_RATE = 0.05; // Dusk decreases by 0.05 per second
+const STEP = 1 / 60;
 
-export class GameLoop {
-  private renderer: Renderer;
-  private input: InputManager;
-  private camera: Camera;
-  private rafId: number = 0;
-  private accumulator: number = 0;
-  private lastTime: number = 0;
-  private running: boolean = false;
+/** Fixed 60 Hz updates, drawn once per frame. The world holds still while a panel is open. */
+export function startLoop(canvas: HTMLCanvasElement): () => void {
+  const renderer = new Renderer(canvas);
+  const input = new Input(press);
+  let frame = 0;
+  let last = performance.now();
+  let behind = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new Renderer(canvas);
-    this.input = new InputManager();
-    this.camera = {
-      x: 0,
-      y: 0,
-      viewportWidth: canvas.width,
-      viewportHeight: canvas.height,
-    };
+  const playing = () => {
+    const { phase, panel } = useGame.getState();
+    return (phase === 'camp' || phase === 'run') && panel === null;
+  };
 
-    // Bind methods to preserve 'this' context
-    this.loop = this.loop.bind(this);
-    this.handleResize = this.handleResize.bind(this);
-
-    // Handle window resize
-    window.addEventListener('resize', this.handleResize);
+  function press(code: string) {
+    const { phase, panel, openPanel, interact, closeTalk, closeReport } = useGame.getState();
+    if (phase !== 'camp' && phase !== 'run') return;
+    if (code === 'Escape') {
+      if (panel === 'talk') closeTalk();
+      else if (panel === 'report') closeReport();
+      else openPanel(panel ? null : 'settings');
+      return;
+    }
+    const toggles: Record<string, Panel> = phase === 'camp' ? { KeyM: 'zones', KeyB: 'build' } : { KeyI: 'pack' };
+    const target = toggles[code];
+    if (target && (panel === null || panel === target)) return openPanel(panel ? null : target);
+    if (code === 'KeyE' && panel === null) interact();
   }
 
-  private handleResize(): void {
-    this.renderer.resize();
-    this.camera.viewportWidth = this.renderer['canvas'].width;
-    this.camera.viewportHeight = this.renderer['canvas'].height;
+  const unsubscribe = useGame.subscribe((state, before) => {
+    if (state.panel === before.panel) return;
+    input.release();
+    // Otherwise Space, which fights, would press the button that was clicked last
+    if (state.panel === null && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+
+  function update() {
+    const store = useGame.getState();
+    const result = step(sim.world, input.read(), STEP, store.resources.ammo);
+    if (result.ammoUsed) store.useAmmo(result.ammoUsed);
+    if (result.duskFell) store.say("It's dark. They're coming. Get out now.");
+    if (result.damage) store.hurt(result.damage);
+
+    // Only touch React when what it shows has changed
+    const target = nearest(sim.world);
+    const npc = target?.npcId ? store.npcs.find((n) => n.id === target.npcId) : undefined;
+    const prompt = !target
+      ? ''
+      : npc
+        ? `Talk to ${npc.name}`
+        : target.loot
+          ? `Take ${target.loot.amount} ${target.loot.resource}`
+          : target.kind === 'hearth'
+            ? 'End the day'
+            : 'Head home';
+    const dusk = Math.ceil(sim.world.dusk);
+    if (prompt !== store.prompt || dusk !== store.dusk) useGame.setState({ prompt, dusk });
   }
 
-  start(): void {
-    if (this.running) return;
-    
-    this.running = true;
-    this.input.init();
-    this.handleResize();
-    this.lastTime = performance.now();
-    this.rafId = requestAnimationFrame(this.loop);
+  function tick(now: number) {
+    frame = requestAnimationFrame(tick);
+    behind += Math.min((now - last) / 1000, 0.25);
+    last = now;
+    while (behind >= STEP) {
+      if (playing()) update();
+      behind -= STEP;
+    }
+    const { camp, npcs, phase } = useGame.getState();
+    renderer.draw(sim.world, phase === 'run' ? [] : camp.structures, npcs, now / 1000);
   }
 
-  stop(): void {
-    this.running = false;
-    this.input.destroy();
-    if (this.rafId) {
-      cancelAnimationFrame(this.rafId);
-    }
-  }
-
-  private loop(currentTime: number): void {
-    if (!this.running) return;
-
-    this.rafId = requestAnimationFrame(this.loop);
-
-    const deltaTime = currentTime - this.lastTime;
-    this.lastTime = currentTime;
-
-    // Prevent spiral of death
-    const frameTime = Math.min(deltaTime, MAX_FRAME_TIME);
-    this.accumulator += frameTime;
-
-    // Fixed timestep updates
-    while (this.accumulator >= FIXED_TIMESTEP) {
-      this.update(FIXED_TIMESTEP / 1000);
-      this.accumulator -= FIXED_TIMESTEP;
-    }
-
-    // Render
-    this.render();
-  }
-
-  private update(dt: number): void {
-    const state = useGameStore.getState();
-    
-    // Skip update if paused
-    if (state.meta.paused) return;
-
-    // Handle UI toggles (with debounce)
-    if (this.input.wasJustPressed('KeyI')) {
-      state.toggleInventory();
-    }
-    if (this.input.wasJustPressed('KeyM')) {
-      if (!state.run.inRun) {
-        state.toggleZoneMap();
-      }
-    }
-    if (this.input.wasJustPressed('KeyB')) {
-      if (!state.run.inRun) {
-        state.toggleBuildMenu();
-      }
-    }
-
-    // Handle player movement input
-    const { input } = this.input;
-    let dx = 0;
-    let dy = 0;
-
-    if (input.up) dy -= 1;
-    if (input.down) dy += 1;
-    if (input.left) dx -= 1;
-    if (input.right) dx += 1;
-
-    // Normalize diagonal movement
-    if (dx !== 0 && dy !== 0) {
-      dx *= 0.707; // 1/sqrt(2)
-      dy *= 0.707;
-    }
-
-    // Apply movement with speed
-    if (dx !== 0 || dy !== 0) {
-      const speed = state.player.speed * dt;
-      state.movePlayer(dx * speed, dy * speed);
-    }
-
-    // Handle interact (E) - collect loot or talk to NPCs
-    if (this.input.wasJustPressed('KeyE')) {
-      const player = state.player;
-      
-      // First check for nearby NPCs
-      const nearbyNpc = state.entities.find(
-        (e) =>
-          e.type === 'npc' &&
-          Math.abs(e.x - player.x) < 1.5 &&
-          Math.abs(e.y - player.y) < 1.5
-      );
-      if (nearbyNpc) {
-        state.openDialogue(nearbyNpc.id);
-      } else {
-        // If no NPC nearby, check for loot
-        const nearbyLoot = state.entities.find(
-          (e) =>
-            e.type === 'loot' &&
-            Math.abs(e.x - player.x) < 1.5 &&
-            Math.abs(e.y - player.y) < 1.5
-        );
-        if (nearbyLoot) {
-          state.collectLoot(nearbyLoot.id);
-        }
-      }
-    }
-
-    // Tick dusk meter during runs
-    if (state.run.inRun) {
-      state.tickDusk(DUSK_TICK_RATE * dt * 60); // Scale by dt
-    }
-
-    // Update camera to follow player
-    const player = state.player;
-    const map = state.map;
-    updateCamera(
-      this.camera,
-      player.x + 0.5,
-      player.y + 0.5,
-      map.width,
-      map.height,
-      SCALED_TILE_SIZE
-    );
-  }
-
-  private render(): void {
-    const state = useGameStore.getState();
-    
-    // Update player entity position to match player state
-    const playerEntity = state.entities.find(e => e.id === 'player');
-    if (playerEntity) {
-      playerEntity.x = state.player.x;
-      playerEntity.y = state.player.y;
-    }
-
-    this.renderer.render(state.map, state.entities, this.camera);
-  }
+  input.start();
+  frame = requestAnimationFrame(tick);
+  return () => {
+    cancelAnimationFrame(frame);
+    unsubscribe();
+    input.stop();
+    renderer.stop();
+  };
 }

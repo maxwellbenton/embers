@@ -1,39 +1,24 @@
-import { Tile } from '../game/types';
+import type { MapData, Tile } from '../game/types';
 
-// Tile properties
-export interface TileInfo {
-  walkable: boolean;
-  color: string;
-  char: string;
-}
+export const TILE_SIZE = 48; // a 16px tile drawn at 3x
 
-export const TILE_SIZE = 16; // Base tile size in pixels
-export const TILE_SCALE = 3; // Scaled 3x for chunky look
-
-export const TILE_INFO: Record<Tile, TileInfo> = {
-  floor: { walkable: true, color: '#3a3a35', char: '.' },
-  wall: { walkable: false, color: '#14140f', char: '#' },
-  door: { walkable: true, color: '#5c4a72', char: '+' },
-  grass: { walkable: true, color: '#2b2b28', char: ',' },
-  rubble: { walkable: false, color: '#4a4a42', char: '%' },
-  water: { walkable: false, color: '#3a5a7a', char: '~' },
-  hazard: { walkable: false, color: '#b4552d', char: 'X' },
+const TILES: Record<Tile, { walkable: boolean; color: string }> = {
+  floor: { walkable: true, color: '#3a3a35' },
+  wall: { walkable: false, color: '#1b1b15' },
+  door: { walkable: true, color: '#54483a' },
+  grass: { walkable: true, color: '#30332a' },
+  rubble: { walkable: false, color: '#57564c' },
+  water: { walkable: false, color: '#2f4a5e' },
+  hazard: { walkable: false, color: '#7a3d22' },
 };
 
-export function isTileWalkable(tile: Tile): boolean {
-  return TILE_INFO[tile].walkable;
+export const tileColor = (tile: Tile) => TILES[tile].color;
+
+export function tileAt(map: MapData, x: number, y: number): Tile {
+  const tx = Math.floor(x);
+  const ty = Math.floor(y);
+  if (tx < 0 || ty < 0 || tx >= map.width || ty >= map.height) return 'wall';
+  return map.tiles[ty * map.width + tx];
 }
 
-export function getTileColor(tile: Tile): string {
-  return TILE_INFO[tile].color;
-}
-
-// Add subtle dither noise to a color (for procedural rendering)
-export function ditherColor(baseColor: string, x: number, y: number): string {
-  const noise = ((x * 13 + y * 7) % 3) - 1; // -1, 0, or 1
-  const rgb = parseInt(baseColor.slice(1), 16);
-  const r = Math.max(0, Math.min(255, ((rgb >> 16) & 0xff) + noise * 2));
-  const g = Math.max(0, Math.min(255, ((rgb >> 8) & 0xff) + noise * 2));
-  const b = Math.max(0, Math.min(255, (rgb & 0xff) + noise * 2));
-  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
-}
+export const isWalkable = (map: MapData, x: number, y: number) => TILES[tileAt(map, x, y)].walkable;

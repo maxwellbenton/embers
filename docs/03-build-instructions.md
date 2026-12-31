@@ -1,4 +1,4 @@
-# LAST SIGNAL — Build Instructions (for an implementation model)
+# EMBERS — Build Instructions (for an implementation model)
 
 You are implementing a browser game specified in `01-game-design.md` and `02-ai-architecture.md`. Those documents are authoritative for behavior; this document is authoritative for structure, order, and acceptance criteria. Work milestone by milestone. Do not start a milestone until the previous one's acceptance criteria pass. Do not invent features not listed here.
 
@@ -14,9 +14,9 @@ You are implementing a browser game specified in `01-game-design.md` and `02-ai-
 
 ## 2. Runtime constraints
 
-- Target browser is desktop Chrome ≥ 138 (the `LanguageModel` global). The game must boot and be fully playable in any modern browser with AI features disabled.
-- Persistence: `localStorage`, key `lastsignal.save.v1`, JSON snapshot of the Zustand store, written at the start of each in-game day and on tab `visibilitychange→hidden`. (Note: if this project is ever embedded in a sandboxed iframe that blocks storage, wrap all storage access in try/catch and degrade to in-memory.)
-- `LanguageModel` does not exist in TypeScript's lib. Declare it yourself in `src/ai/languageModel.d.ts` (minimal ambient types for `availability`, `create`, `clone`, `prompt`, `destroy`, `inputUsage`, `inputQuota`, events). Never use `any` outside this file.
+- Target browser is desktop Chrome ≥ 148 (the `LanguageModel` global). The game must boot and be fully playable in any modern browser with AI features disabled.
+- Persistence: `localStorage`, key `embers.save.v1`, JSON snapshot of the Zustand store, written at the start of each in-game day and on tab `visibilitychange→hidden`. (Note: if this project is ever embedded in a sandboxed iframe that blocks storage, wrap all storage access in try/catch and degrade to in-memory.)
+- `LanguageModel` does not exist in TypeScript's lib. Declare it yourself in `src/ai/languageModel.d.ts` (minimal ambient types for `availability`, `create`, `clone`, `prompt`, `destroy`, `contextUsage`, `contextWindow`, events). Never use `any` outside this file.
 
 ## 3. File structure (create exactly this)
 
@@ -91,7 +91,7 @@ NPC entities at camp and in zones; E-to-interact opens `Dialogue.tsx` in quick-r
 Implement `ai/` per doc 02: availability gate with download progress on BootScreen, base sessions, `aiQueue` (priority: dialogue > chatter > extraction; single-flight; 12s timeout), `npcSession.turn()` with `responseConstraint: NPC_TURN_SCHEMA` and `omitResponseConstraintInput: true`, strict parse → validate → intent precondition check → downgrade-to-none on any failure, one silent retry on bad JSON, canned hedge line after that. Free-text input appears in Dialogue.tsx only when `aiEnabled`. Typewriter renders `say`. **Accept:** with AI on, hold a 10-turn free-text conversation that changes disposition and triggers a trade; kill the model mid-game (toggle in Settings) and the same NPC seamlessly falls back to quick replies; malformed JSON (force via debug flag that corrupts responses) never crashes or leaks raw model text.
 
 ### M5 — Memory, overflow, persistence of mind
-Memory extraction on conversation end (FACTS_SCHEMA, low priority, droppable); facts persisted in `NpcCard` and woven into the next character card; `inputUsage` check at 75% + `contextoverflow` listener → extract, destroy, re-clone, re-seed. **Accept:** tell an NPC your name, end the chat, reload the page, talk again — the NPC knows your name; an artificially tiny quota (debug flag) triggers the refresh flow without visible breakage beyond a pause.
+Memory extraction on conversation end (FACTS_SCHEMA, low priority, droppable); facts persisted in `NpcCard` and woven into the next character card; `contextUsage` check at 75% + `contextoverflow` listener → extract, destroy, re-clone, re-seed. **Accept:** tell an NPC your name, end the chat, reload the page, talk again — the NPC knows your name; an artificially tiny quota (debug flag) triggers the refresh flow without visible breakage beyond a pause.
 
 ### M6 — Ambient chatter and polish
 `chatter.ts` single-call exchange generation per doc 02 §8 with trigger conditions and canned fallback; speech bubbles; settings (AI toggle, transparency blurb); win condition (radio mast endgame event); balancing pass; title screen. **Accept:** idle near two camp NPCs and overhear an exchange referencing real camp state (e.g. low food); win a full ~20-day campaign.
